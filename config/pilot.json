@@ -1,0 +1,22 @@
+{
+  "target_niche": "plumber",
+  "scope_countries": [
+    "AU",
+    "NZ"
+  ],
+  "location_cooldown_days": 14,
+  "daily_cap": 6,
+  "harvest_cap": 30,
+  "booking_link": "https://jonex.site/#book",
+  "sender_name": "James",
+  "dry_run": false,
+  "business_hours": {
+    "tz": "Australia/Brisbane",
+    "start": 9,
+    "end": 16
+  },
+  "followup_days": [
+    3,
+    7
+  ]
+}

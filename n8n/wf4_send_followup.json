@@ -1,0 +1,225 @@
+{
+  "name": "Outreach · WF4 Send + Followup",
+  "nodes": [
+    {
+      "id": "sticky-banner",
+      "name": "Banner",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [40, 20],
+      "parameters": {
+        "content": "## Outreach · WF4 — Send + Followup\nTwo schedules: every 30 min 09:00–16:00 runs send.py (respects DRY_RUN flag, daily cap, and business-hours guard). Daily at 17:00 runs reply_scan -> followup -> report chain. report.py is guarded — only sends to the configured private Telegram chat.",
+        "height": 140,
+        "width": 2260,
+        "color": 5
+      }
+    },
+    {
+      "id": "lane-trigger-send",
+      "name": "TRIGGER SEND Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [40, 200],
+      "parameters": {
+        "content": "### TRIGGER — Send Window\nEvery 30 min between 09:00 and 16:00. Uses cron expression — n8n fires the job but send.py enforces business-hours check internally as a second safety layer.",
+        "height": 460,
+        "width": 380,
+        "color": 7
+      }
+    },
+    {
+      "id": "lane-send",
+      "name": "SEND Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [420, 200],
+      "parameters": {
+        "content": "### SEND\nRuns send.py — picks the next approved lead, sends via Gmail, increments the daily counter. Respects DRY_RUN=true (no actual sends in pilot mode) and the per-day cap from config/pilot.json.",
+        "height": 460,
+        "width": 380,
+        "color": 1
+      }
+    },
+    {
+      "id": "lane-trigger-eod",
+      "name": "TRIGGER EOD Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [800, 200],
+      "parameters": {
+        "content": "### TRIGGER — End of Day\nDaily 17:00 trigger starts the end-of-day chain: scan for replies, generate follow-ups, send the daily report.",
+        "height": 460,
+        "width": 380,
+        "color": 7
+      }
+    },
+    {
+      "id": "lane-reply",
+      "name": "REPLY SCAN Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1180, 200],
+      "parameters": {
+        "content": "### REPLY SCAN\nRuns reply_scan.py — checks Gmail for replies to sent outreach emails. Updates lead status (replied, bounced, opted out) in SQLite.",
+        "height": 460,
+        "width": 380,
+        "color": 1
+      }
+    },
+    {
+      "id": "lane-followup",
+      "name": "FOLLOWUP Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1560, 200],
+      "parameters": {
+        "content": "### FOLLOWUP\nRuns followup.py — identifies leads due for a follow-up nudge (no reply after N days) and queues follow-up drafts. Same approval gate applies via WF3.",
+        "height": 460,
+        "width": 380,
+        "color": 1
+      }
+    },
+    {
+      "id": "lane-report",
+      "name": "DAILY REPORT Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1940, 200],
+      "parameters": {
+        "content": "### DAILY REPORT\nRuns report.py — summarises the day's sends, replies, and pipeline stats. Sends to the configured private Telegram chat only. Hard-blocked from the configured group chat.",
+        "height": 460,
+        "width": 360,
+        "color": 4
+      }
+    },
+    {
+      "id": "schedule-send-window",
+      "name": "Every 30min 09:00–16:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [140, 440],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/30 9-15 * * 1-5"
+            }
+          ]
+        }
+      },
+      "notes": "Fires every 30 minutes during the 09:00–16:00 send window (Monday–Friday). send.py has an internal business-hours check too, so misfires outside the window are caught at the script level."
+    },
+    {
+      "id": "exec-send",
+      "name": "Run send.py",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [620, 440],
+      "parameters": {
+        "command": "cd \"${PROJECT_DIR}\" && python3 scripts/send.py 2>&1"
+      },
+      "notes": "Sends the next approved outreach email via Gmail. Enforces DRY_RUN (pilot mode — logs but does not actually send), the daily cap from config/pilot.json, and a business-hours guard. Increments the daily send counter in SQLite."
+    },
+    {
+      "id": "schedule-eod",
+      "name": "Daily 17:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [900, 440],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 17 * * *"
+            }
+          ]
+        }
+      },
+      "notes": "Fires every day at 17:00 to kick off the end-of-day wrap: reply scan, follow-up queuing, and the daily summary report."
+    },
+    {
+      "id": "exec-reply-scan",
+      "name": "Run reply_scan.py",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1280, 440],
+      "parameters": {
+        "command": "cd \"${PROJECT_DIR}\" && python3 scripts/reply_scan.py 2>&1"
+      },
+      "notes": "Checks Gmail for any replies to outreach emails sent today and earlier. Updates each lead's status in SQLite: replied, bounced, or opted out. Opted-out leads are flagged to never be contacted again."
+    },
+    {
+      "id": "exec-followup",
+      "name": "Run followup.py",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1660, 440],
+      "parameters": {
+        "command": "cd \"${PROJECT_DIR}\" && python3 scripts/followup.py 2>&1"
+      },
+      "notes": "Identifies leads who were sent an email but have not replied within the configured follow-up window. Queues follow-up drafts in SQLite with status pending_approval — they go through the WF3 approval gate before sending."
+    },
+    {
+      "id": "exec-report",
+      "name": "Run report.py (guarded)",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [2040, 440],
+      "parameters": {
+        "command": "cd \"${PROJECT_DIR}\" && python3 scripts/report.py 2>&1"
+      },
+      "notes": "Sends the end-of-day summary. report.py enforces the private-chat guard (chat_id must equal TELEGRAM_CHAT_ID). The configured TELEGRAM_BLOCKED_CHAT_ID is hard-blocked inside the script. No native Telegram node is used — all Telegram sends are Execute Command via this guarded script."
+    }
+  ],
+  "connections": {
+    "Every 30min 09:00–16:00": {
+      "main": [
+        [
+          {
+            "node": "Run send.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 17:00": {
+      "main": [
+        [
+          {
+            "node": "Run reply_scan.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run reply_scan.py": {
+      "main": [
+        [
+          {
+            "node": "Run followup.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run followup.py": {
+      "main": [
+        [
+          {
+            "node": "Run report.py (guarded)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

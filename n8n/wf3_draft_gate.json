@@ -1,0 +1,206 @@
+{
+  "name": "Outreach · WF3 Draft + Approve",
+  "nodes": [
+    {
+      "id": "sticky-banner",
+      "name": "Banner",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [40, 20],
+      "parameters": {
+        "content": "## Outreach · WF3 — Draft + Approve\nRuns daily at 06:30. Exports qualified leads to data/draft_queue.json, then pings the operator on Telegram to run the draft step. After drafts are written to data/draft_drafts.json, the import loads them and the Telegram gate handles approve/skip.\n\nNOTE: All Telegram sends go through guarded Python scripts via Execute Command — never via n8n's native Telegram node. The private-chat guard lives in report.py (single source of truth). Set TELEGRAM_CHAT_ID and TELEGRAM_BLOCKED_CHAT_ID in .env.",
+        "height": 180,
+        "width": 1980,
+        "color": 5
+      }
+    },
+    {
+      "id": "lane-trigger",
+      "name": "TRIGGER Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [40, 220],
+      "parameters": {
+        "content": "### TRIGGER\nDaily 06:30 schedule exports leads for the draft step.",
+        "height": 460,
+        "width": 280,
+        "color": 7
+      }
+    },
+    {
+      "id": "lane-export",
+      "name": "EXPORT Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [320, 220],
+      "parameters": {
+        "content": "### EXPORT\nRuns draft.py export: reads qualified leads, writes data/draft_queue.json, sets leads to awaiting_draft. No outbound API calls.",
+        "height": 460,
+        "width": 280,
+        "color": 1
+      }
+    },
+    {
+      "id": "lane-notify",
+      "name": "NOTIFY Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [600, 220],
+      "parameters": {
+        "content": "### NOTIFY\nPings the operator via report.py (guarded script): 'N leads awaiting drafts — run the draft step, then approve.' Guard enforces chat-id == TELEGRAM_CHAT_ID. Never sends to TELEGRAM_BLOCKED_CHAT_ID.",
+        "height": 460,
+        "width": 380,
+        "color": 2
+      }
+    },
+    {
+      "id": "lane-callback",
+      "name": "CALLBACK Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [980, 220],
+      "parameters": {
+        "content": "### CALLBACK\nTelegram Trigger listens for the operator's approve/skip button tap (callback_query). The Code node verifies the incoming chat_id matches TELEGRAM_CHAT_ID before acting — any other sender is rejected silently.",
+        "height": 460,
+        "width": 580,
+        "color": 1
+      }
+    },
+    {
+      "id": "lane-apply",
+      "name": "APPLY Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1560, 220],
+      "parameters": {
+        "content": "### APPLY\nWrites the approve or skip decision back to SQLite via an Execute Command script. Approved leads move to 'ready_to_send'; skipped leads are marked 'skipped'.",
+        "height": 460,
+        "width": 460,
+        "color": 4
+      }
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Daily 06:30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [140, 460],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 6 * * *"
+            }
+          ]
+        }
+      },
+      "notes": "Fires every day at 06:30, 30 minutes after WF1 harvest completes."
+    },
+    {
+      "id": "exec-export",
+      "name": "Export leads",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [420, 460],
+      "parameters": {
+        "command": "cd \"${PROJECT_DIR}\" && python3 scripts/draft.py export 2>&1"
+      },
+      "notes": "Runs draft.py export: reads qualified leads from SQLite, writes data/draft_queue.json, sets lead status to awaiting_draft."
+    },
+    {
+      "id": "exec-notify",
+      "name": "Notify operator (guarded)",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [700, 460],
+      "parameters": {
+        "command": "cd \"${PROJECT_DIR}\" && python3 scripts/report.py 2>&1"
+      },
+      "notes": "Sends a status ping via report.py. This script contains the hard private-chat guard — it only sends to the configured TELEGRAM_CHAT_ID and blocks TELEGRAM_BLOCKED_CHAT_ID. No native Telegram node is used anywhere in this workflow."
+    },
+    {
+      "id": "telegram-trigger",
+      "name": "Telegram Callback",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [1080, 460],
+      "parameters": {
+        "updates": ["callback_query"],
+        "additionalFields": {}
+      },
+      "notes": "Listens for approve / skip inline keyboard callbacks from the operator. The next node verifies the sender before acting."
+    },
+    {
+      "id": "verify-chat-id",
+      "name": "Verify chat_id",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1360, 460],
+      "parameters": {
+        "jsCode": "// SAFETY GATE: only process callbacks from the configured private chat.\n// Reads ALLOWED + BLOCKED chat ids from env vars set in n8n.\nconst ALLOWED_CHAT_ID = parseInt($env.TELEGRAM_CHAT_ID, 10);\nconst BLOCKED_CHAT_ID = parseInt($env.TELEGRAM_BLOCKED_CHAT_ID, 10);\n\nconst cbq = $input.first().json.callback_query;\nif (!cbq) throw new Error('No callback_query in update — ignored.');\n\nconst chatId = cbq.message?.chat?.id;\nif (BLOCKED_CHAT_ID && chatId === BLOCKED_CHAT_ID) {\n  throw new Error('BLOCKED: callback from blocked chat id.');\n}\nif (chatId !== ALLOWED_CHAT_ID) {\n  throw new Error(`BLOCKED: unexpected chat_id ${chatId}.`);\n}\n\nconst action = cbq.data; // 'approve:<lead_id>' or 'skip:<lead_id>'\nconst leadId = action.split(':')[1];\nconst decision = action.startsWith('approve') ? 'approved' : 'skipped';\n\nreturn [{ json: { chatId, action, leadId, decision } }];"
+      },
+      "notes": "Guards the callback gate. Rejects any callback not from the configured TELEGRAM_CHAT_ID. Parses the action string and routes approve vs skip downstream."
+    },
+    {
+      "id": "exec-apply",
+      "name": "Apply Decision to SQLite",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1660, 460],
+      "parameters": {
+        "command": "cd \"${PROJECT_DIR}\" && python3 -c \"\nimport sys, os, sqlite3\nlead_id = '{{ $json.leadId }}'\ndecision = '{{ $json.decision }}'\ndb_path = os.path.join(os.getcwd(), 'data', 'outreach.db')\nconn = sqlite3.connect(db_path)\nstatus = 'ready_to_send' if decision == 'approved' else 'skipped'\nconn.execute('UPDATE leads SET status=? WHERE id=?', (status, lead_id))\nconn.commit()\nconn.close()\nprint(f'Lead {lead_id} -> {status}')\n\" 2>&1"
+      },
+      "notes": "Updates the lead's status in SQLite based on the operator's decision."
+    }
+  ],
+  "connections": {
+    "Daily 06:30": {
+      "main": [
+        [
+          {
+            "node": "Export leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Export leads": {
+      "main": [
+        [
+          {
+            "node": "Notify operator (guarded)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Callback": {
+      "main": [
+        [
+          {
+            "node": "Verify chat_id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify chat_id": {
+      "main": [
+        [
+          {
+            "node": "Apply Decision to SQLite",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

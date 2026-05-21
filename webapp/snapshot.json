@@ -1,0 +1,45 @@
+{
+  "generated_from": "synthetic sample (not real lead data)",
+  "lead_count": 3,
+  "status_counts": {
+    "qualified": 1,
+    "drafted": 1,
+    "contacted": 1
+  },
+  "leads": [
+    {
+      "id": 1,
+      "business": "Acme Plumbing Co",
+      "city": "Brisbane",
+      "niche": "plumber",
+      "website": "https://acme.example.com",
+      "phone": "+1-555-0100",
+      "email": "acme@example.com",
+      "status": "qualified",
+      "hook": "after-hours response promise",
+      "draft_subject": "calls that hit while you're under a sink",
+      "draft_body": "Hi,\n\nSaw Acme runs an after-hours promise. The calls that cost are the ones that come in while you're already on a job and go to voicemail.\n\nA receptionist agent can pick up every call, qualify it, and text you the details.\n\nWorth a 15-min walkthrough? https://example.com/book\n\nReply 'stop' to opt out.\n\nJames"
+    },
+    {
+      "id": 2,
+      "business": "Beta Trades Ltd",
+      "city": "Melbourne",
+      "niche": "plumber",
+      "website": "https://beta.example.com",
+      "phone": "+1-555-0101",
+      "email": "beta@example.com",
+      "status": "drafted",
+      "hook": "24/7 emergency tagline"
+    },
+    {
+      "id": 3,
+      "business": "Gamma Services",
+      "city": "Sydney",
+      "niche": "plumber",
+      "website": "https://gamma.example.com",
+      "phone": "+1-555-0102",
+      "email": "gamma@example.com",
+      "status": "contacted"
+    }
+  ]
+}

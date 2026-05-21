@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JoNex LeadGen · Cockpit</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    html, body, #root { height: 100%; margin: 0; }
+    #boot { position: fixed; inset: 0; display: grid; place-items: center;
+      background: var(--bg, #f4f5f7); font-family: var(--font-body, system-ui);
+      color: var(--ink-3, #667); font-size: 14px; z-index: 999; }
+    #boot .b { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    #boot .s { width: 26px; height: 26px; border-radius: 50%;
+      border: 2.5px solid rgba(0,0,0,.1); border-top-color: oklch(58% 0.13 245);
+      animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="boot"><div class="b"><div class="s"></div><div>loading live data…</div></div></div>
+  <div id="root"></div>
+
+  <script>
+    // Turn a silent failure into a readable message instead of an infinite
+    // spinner. Catches CDN failures, Babel compile errors, runtime throws.
+    (function () {
+      var shown = false;
+      function fail(what, detail) {
+        if (shown) return; shown = true;
+        var b = document.getElementById('boot');
+        if (!b) return;
+        while (b.firstChild) b.removeChild(b.firstChild);
+        var wrap = document.createElement('div');
+        wrap.style.cssText = 'max-width:560px;padding:32px;font-family:system-ui;color:#333';
+        var h = document.createElement('div');
+        h.style.cssText = 'font-size:16px;font-weight:600;margin-bottom:8px';
+        h.textContent = 'Cockpit failed to start';
+        var w = document.createElement('div');
+        w.style.cssText = 'font-size:13px;color:#666;margin-bottom:12px';
+        w.textContent = what;
+        var pre = document.createElement('pre');
+        pre.style.cssText = 'font-size:11px;background:#f3f3f3;padding:12px;border-radius:8px;white-space:pre-wrap;overflow:auto;max-height:240px';
+        pre.textContent = String(detail || '');
+        var f = document.createElement('div');
+        f.style.cssText = 'font-size:11px;color:#999;margin-top:12px';
+        f.textContent = 'The live operation is unaffected — this is only the viewer.';
+        wrap.appendChild(h); wrap.appendChild(w); wrap.appendChild(pre); wrap.appendChild(f);
+        b.appendChild(wrap);
+      }
+      window.__cockpitFail = fail;
+      window.addEventListener('error', function (e) {
+        fail('A script error occurred while loading.', ((e && e.message) || '') + '  ·  ' + ((e && e.filename) || ''));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        fail('A data/promise error occurred.', e && e.reason && (e.reason.stack || e.reason.message || e.reason));
+      });
+      setTimeout(function () {
+        if (window.DATA || shown) return;
+        fail('Timed out before the app mounted (12s).',
+          'React loaded: ' + (typeof window.React !== 'undefined')
+          + '\nBabel loaded: ' + (typeof window.Babel !== 'undefined')
+          + '\nHint: if both are false, the CDN scripts did not load in the browser.');
+      }, 12000);
+    })();
+  </script>
+  <script>
+    // ── window.UIPrefs ────────────────────────────────────────────
+    // User-controlled appearance. Persisted to localStorage. Loaded
+    // BEFORE the React/Babel screens so the Settings screen can read it
+    // synchronously and the zoom script (below) resolves against it.
+    (function () {
+      var KEY = 'jonex_ui_prefs';
+      var DEFAULTS = {
+        scaleMode: 'manual',   // 'auto' | 'manual' | 'full'
+        manualScale: 0.85,     // 0.5 .. 1.3 step .05
+        fontScale: 'm',        // 's' | 'm' | 'l'
+        theme: 'light',        // 'light' | 'dark'
+        sideW: 232             // sidebar width px, clamp 170..460
+      };
+      var SIDE_MIN = 170, SIDE_MAX = 460;
+      var state;
+      function clampScale(n) {
+        n = Number(n);
+        if (isNaN(n)) n = DEFAULTS.manualScale;
+        if (n < 0.5) n = 0.5;
+        if (n > 1.3) n = 1.3;
+        return Math.round(n * 20) / 20; // snap to .05
+      }
+      function clampSide(n) {
+        n = Math.round(Number(n));
+        if (isNaN(n)) n = DEFAULTS.sideW;
+        if (n < SIDE_MIN) n = SIDE_MIN;
+        if (n > SIDE_MAX) n = SIDE_MAX;
+        return n;
+      }
+      function read() {
+        var s = {};
+        try {
+          var raw = localStorage.getItem(KEY);
+          if (raw) s = JSON.parse(raw) || {};
+        } catch (e) { s = {}; }
+        var out = {
+          scaleMode: (s.scaleMode === 'auto' || s.scaleMode === 'full') ? s.scaleMode : DEFAULTS.scaleMode,
+          manualScale: clampScale(s.manualScale != null ? s.manualScale : DEFAULTS.manualScale),
+          fontScale: (s.fontScale === 's' || s.fontScale === 'l') ? s.fontScale : DEFAULTS.fontScale,
+          theme: (s.theme === 'dark') ? 'dark' : DEFAULTS.theme,
+          sideW: clampSide(s.sideW != null ? s.sideW : DEFAULTS.sideW)
+        };
+        return out;
+      }
+      function persist() {
+        try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+      }
+      // The auto-fit formula (was the only behaviour before). Kept verbatim
+      // as the 'auto' branch: viewport-only, recomputed only on debounced
+      // resize — never observes the scaled node, so no shake.
+      function autoFactor() {
+        var byH = window.innerHeight / 1460;  // tallest screen (approval)
+        var byW = window.innerWidth / 1500;   // design artboard width
+        var f = Math.min(1, byH, byW);
+        if (f < 0.5) f = 0.5;
+        return f;
+      }
+      function resolvedZoom() {
+        if (state.scaleMode === 'full') return 1;
+        if (state.scaleMode === 'manual') return clampScale(state.manualScale);
+        return autoFactor();
+      }
+      // Font size is a CSS `zoom` on the scrolling content container
+      // (main.workspace). The app uses hardcoded px font sizes everywhere,
+      // so a `--font-scale` / body font-size hook changes nothing visible.
+      // Zooming .workspace demonstrably resizes ALL rendered content text
+      // regardless of px. It composes cleanly with the .app UI-scale zoom
+      // (.app zoom = global UI scale; .workspace zoom = font/content size).
+      var FONT_MAP = { s: '0.9', m: '1', l: '1.12' };
+      function apply() {
+        // Theme
+        document.documentElement.setAttribute('data-theme', state.theme);
+        // Legacy var kept harmless (real effect is .workspace zoom below)
+        document.documentElement.style.setProperty('--font-scale', FONT_MAP[state.fontScale] || '1');
+        // UI scale — .app style.zoom (no transform, no observer)
+        var app = document.querySelector('.app');
+        if (app) {
+          var want = String(resolvedZoom());
+          if (app.style.zoom !== want) app.style.zoom = want;
+          // Sidebar width — drives the grid-template-columns var
+          var sw = clampSide(state.sideW) + 'px';
+          if (app.style.getPropertyValue('--side-w') !== sw) {
+            app.style.setProperty('--side-w', sw);
+          }
+        }
+        // Font size — zoom the scrolling content container
+        var ws = document.querySelector('.workspace');
+        if (ws) {
+          var fz = FONT_MAP[state.fontScale] || '1';
+          if (ws.style.zoom !== fz) ws.style.zoom = fz;
+        }
+      }
+      state = read();
+      window.UIPrefs = {
+        get: function () { return JSON.parse(JSON.stringify(state)); },
+        set: function (partial) {
+          partial = partial || {};
+          if ('scaleMode' in partial) state.scaleMode =
+            (partial.scaleMode === 'auto' || partial.scaleMode === 'full' || partial.scaleMode === 'manual')
+              ? partial.scaleMode : state.scaleMode;
+          if ('manualScale' in partial) state.manualScale = clampScale(partial.manualScale);
+          if ('fontScale' in partial) state.fontScale =
+            (partial.fontScale === 's' || partial.fontScale === 'm' || partial.fontScale === 'l')
+              ? partial.fontScale : state.fontScale;
+          if ('theme' in partial) state.theme = (partial.theme === 'dark') ? 'dark' : 'light';
+          if ('sideW' in partial) state.sideW = clampSide(partial.sideW);
+          persist();
+          apply();
+          return window.UIPrefs.get();
+        },
+        apply: apply,
+        SIDE_MIN: SIDE_MIN,
+        SIDE_MAX: SIDE_MAX,
+        SIDE_DEFAULT: DEFAULTS.sideW,
+        _resolvedZoom: resolvedZoom
+      };
+      // Apply theme + font immediately (html exists). .app is stamped by
+      // the rAF re-stamp below once React mounts it.
+      apply();
+    })();
+  </script>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js"></script>
+
+  <script type="text/babel" data-presets="react" src="components.jsx"></script>
+  <script type="text/babel" data-presets="react" src="data.jsx"></script>
+  <script type="text/babel" data-presets="react" src="screens/dashboard.jsx"></script>
+  <script type="text/babel" data-presets="react" src="screens/approval.jsx"></script>
+  <script type="text/babel" data-presets="react" src="screens/leads.jsx"></script>
+  <script type="text/babel" data-presets="react" src="screens/lead-detail.jsx"></script>
+  <script type="text/babel" data-presets="react" src="screens/other.jsx"></script>
+
+  <script type="text/babel" data-presets="react">
+    const { useState, useEffect } = React;
+
+    // Audit Log has no pipeline backing — honest placeholder screen.
+    function ScreenAudit() {
+      return (
+        <window.ScreenShell active="audit">
+          <window.PageHead title="Audit Log"
+            sub="Append-only event history of every approve / hold / send" />
+          <window.Mock reason="No audit/event table in the pipeline yet. This screen is a visual placeholder until per-action logging is added.">
+            <div className="card" style={{ padding: '40px 28px', textAlign: 'center', color: 'var(--ink-3)' }}>
+              <div style={{ fontFamily: 'var(--font-display)', fontSize: 16, color: 'var(--ink-2)', marginBottom: 6 }}>
+                Audit log — not captured yet
+              </div>
+              <div style={{ fontSize: 13 }}>
+                The pipeline does not record a per-action event log today.
+                When it does, this screen lights up automatically.
+              </div>
+            </div>
+          </window.Mock>
+        </window.ScreenShell>
+      );
+    }
+
+    const SCREENS = {
+      dashboard: () => <window.ScreenDashboard />,
+      approval:  () => <window.ScreenApproval />,
+      replies:   () => <window.ScreenReplies />,
+      leads:     () => <window.ScreenLeads />,
+      'lead-detail': () => <window.ScreenLeadDetail />,
+      outstanding: () => <window.ScreenOutstanding />,
+      weakweb:   () => <window.ScreenWeakWeb />,
+      audit:     () => <ScreenAudit />,
+      settings:  () => <window.ScreenSettings />,
+    };
+
+    function App() {
+      const [ready, setReady] = useState(false);
+      const [err, setErr] = useState(null);
+      const [active, setActive] = useState('dashboard');
+      const [tick, setTick] = useState(0);
+
+      const load = () => fetch('/api/snapshot')
+        .then(r => r.json())
+        .then(j => {
+          if (j.error) throw new Error(j.error);
+          window.DATA = j;
+          setReady(true);
+          setTick(t => t + 1);
+          const b = document.getElementById('boot');
+          if (b) b.remove();
+        })
+        .catch(e => setErr(e.message || String(e)));
+
+      useEffect(() => {
+        window.__nav = (id) => {
+          if (SCREENS[id]) { setActive(id); window.scrollTo(0, 0); }
+        };
+        // refresh the snapshot after any write action so the UI reflects it
+        window.__refresh = load;
+        load();
+      }, []);
+
+      if (err) {
+        return (
+          <div style={{ position: 'fixed', inset: 0, display: 'grid', placeItems: 'center',
+            fontFamily: 'var(--font-body)', color: 'var(--ink-2)', padding: 40, textAlign: 'center' }}>
+            <div>
+              <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>Could not load live data</div>
+              <div style={{ fontSize: 13, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>{err}</div>
+              <div style={{ fontSize: 12, color: 'var(--ink-4)', marginTop: 14 }}>
+                The live operation is unaffected — this is only the read-only viewer.
+              </div>
+            </div>
+          </div>
+        );
+      }
+      if (!ready) return null;
+      return (SCREENS[active] || SCREENS.dashboard)();
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+
+  <script>
+    // ── Stable global UI zoom (user-controlled via window.UIPrefs) ──
+    // We scale the whole .app shell uniformly using the CSS `zoom`
+    // property. `zoom` keeps position:fixed/sticky offsets correct
+    // (unlike transform:scale) and does NOT create a reflow→observe
+    // feedback loop — so no shake. The resolved zoom now comes from
+    // window.UIPrefs (manual / 100% are static; auto reuses the old
+    // viewport-only formula). React unmounts/remounts .app on screen
+    // change, so a cheap rAF re-stamps the CURRENT resolved value onto
+    // whatever .app currently exists. This re-reads UIPrefs (idempotent,
+    // no recompute) so there is no feedback loop and no shake.
+    (function () {
+      function apply() {
+        if (window.UIPrefs) window.UIPrefs.apply();
+      }
+      (function tick() {
+        apply();
+        requestAnimationFrame(tick);
+      })();
+      // Only the 'auto' branch is viewport-dependent. Recompute on a
+      // debounced resize; UIPrefs.apply() re-resolves (auto = formula,
+      // manual/full = static) — never from an observer on a scaled node.
+      var t = null;
+      window.addEventListener('resize', function () {
+        clearTimeout(t);
+        t = setTimeout(apply, 150);
+      });
+    })();
+  </script>
+</body>
+</html>

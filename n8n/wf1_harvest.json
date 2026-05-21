@@ -1,0 +1,124 @@
+{
+  "name": "JoNeX Outreach · WF1 Harvest",
+  "nodes": [
+    {
+      "id": "sticky-banner",
+      "name": "Banner",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [40, 20],
+      "parameters": {
+        "content": "## JoNeX Outreach · WF1 — Harvest + Qualify\nRuns daily at 06:00. Picks a rotating AU/NZ city, scrapes Google Maps for leads, then applies the compliance qualification gate. Qualified leads land in SQLite ready for drafting (WF3).",
+        "height": 140,
+        "width": 1140,
+        "color": 5
+      }
+    },
+    {
+      "id": "lane-trigger",
+      "name": "TRIGGER Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [40, 200],
+      "parameters": {
+        "content": "### TRIGGER\nDaily 06:00 schedule kicks off the harvest run.",
+        "height": 460,
+        "width": 280,
+        "color": 7
+      }
+    },
+    {
+      "id": "lane-harvest",
+      "name": "HARVEST Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [320, 200],
+      "parameters": {
+        "content": "### HARVEST\nRuns harvest.py — selects next city in rotation, scrapes business listings, saves raw leads to SQLite.",
+        "height": 460,
+        "width": 280,
+        "color": 1
+      }
+    },
+    {
+      "id": "lane-qualify",
+      "name": "QUALIFY Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [600, 200],
+      "parameters": {
+        "content": "### QUALIFY\nRuns qualify.py — applies compliance rules (email present, not already contacted, not opted out). Marks leads as qualified or skipped.",
+        "height": 460,
+        "width": 580,
+        "color": 4
+      }
+    },
+    {
+      "id": "schedule-trigger",
+      "name": "Daily 06:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [140, 440],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 6 * * *"
+            }
+          ]
+        }
+      },
+      "notes": "Fires every day at 06:00 local time. Starting point for the daily harvest run."
+    },
+    {
+      "id": "exec-harvest",
+      "name": "Run harvest.py",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [420, 440],
+      "parameters": {
+        "command": "cd \"${PROJECT_DIR}\" && python3 scripts/harvest.py 2>&1"
+      },
+      "notes": "Selects the next rotating AU/NZ city and scrapes Google Maps for local business listings. Saves raw leads to the SQLite database."
+    },
+    {
+      "id": "exec-qualify",
+      "name": "Run qualify.py",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [740, 440],
+      "parameters": {
+        "command": "cd \"${PROJECT_DIR}\" && python3 scripts/qualify.py 2>&1"
+      },
+      "notes": "Applies the compliance gate: leads must have a valid email, must not have been contacted before, and must not be opted out. Marks each lead qualified or skipped. WF2 is intentionally merged here — qualify always runs right after harvest in a single workflow."
+    }
+  ],
+  "connections": {
+    "Daily 06:00": {
+      "main": [
+        [
+          {
+            "node": "Run harvest.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run harvest.py": {
+      "main": [
+        [
+          {
+            "node": "Run qualify.py",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
